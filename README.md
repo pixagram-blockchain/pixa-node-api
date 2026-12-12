@@ -143,7 +143,7 @@ With that in place the stack is comfortable on 8–16 GB.
 
 ## Setup
 
-This repository is `pixa-node-api`; until 2026-12-12 it was `pixagram-node`. A clone made under
+This repository is `pixa-node-api`; until December 2026 it was `pixagram-node`. A clone made under
 the earlier name keeps working, because GitHub redirects it. Keep the directory you have, under
 the name it has: Compose names the stack's network and the volumes that hold the TLS certificate
 after the directory, and a second clone beside a running stack would fight it for the container
