@@ -4,7 +4,7 @@ Full public API node for the Pixagram blockchain: consensus node, HAF indexer,
 Pixamind social layer, JSON-RPC routing and TLS.
 
 This node **does not produce blocks**. If that is what you want, use
-[pixagram-blockchain/witness](https://github.com/pixagram-blockchain/witness) —
+[pixagram-blockchain/pixa-node-witness](https://github.com/pixagram-blockchain/pixa-node-witness) —
 a two-container stack that needs a fraction of the resources.
 
 ## Architecture
@@ -143,9 +143,16 @@ With that in place the stack is comfortable on 8–16 GB.
 
 ## Setup
 
+This repository is `pixa-node-api`; until December 2026 it was `pixagram-node`. A clone made under
+the earlier name keeps working, because GitHub redirects it. Keep the directory you have, under
+the name it has: Compose names the stack's network and the volumes that hold the TLS certificate
+after the directory, and a second clone beside a running stack would fight it for the container
+names. To point an existing clone at the new name, run
+`git remote set-url origin https://github.com/pixagram-blockchain/pixa-node-api.git`.
+
 ```bash
-git clone https://github.com/pixagram-blockchain/pixagram-node.git
-cd pixagram-node
+git clone https://github.com/pixagram-blockchain/pixa-node-api.git
+cd pixa-node-api
 
 # Your public hostname. Caddy obtains and renews the certificate for it.
 echo 'SITE_ADDRESS=api.example.com' > .env
