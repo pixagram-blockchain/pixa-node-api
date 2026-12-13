@@ -439,5 +439,17 @@ already-synced HAF, its massive-to-live hand-over has tripped on
 - `metadata` must stay in the plugin list. From hived 1.28.7 the account
   metadata index moved out of the core chain object into that plugin, so
   without it every account profile reads back empty.
-- If you see `Permission denied` on startup, fix ownership:
-  `sudo chown -R 1000:1000 ./pixagram ./pixagram-haf`
+- If you see `Permission denied` on startup, the node's files are not owned by uid 1000, the
+  image's `hived` user. `init_permissions` fixes that on every `docker compose up`; to do it by
+  hand, give the same ownership it gives, and leave `pixagram-haf/haf_db_store` alone:
+
+  ```bash
+  sudo chown -R 1000:1000 ./pixagram
+  sudo chown 1000:1000 ./pixagram-haf
+  sudo find ./pixagram-haf -mindepth 1 -maxdepth 1 ! -name haf_db_store -exec chown -R 1000:1000 {} +
+  ```
+
+  `haf_db_store` is PostgreSQL's cluster and belongs to the `postgres` user inside the HAF
+  image. A `chown -R 1000:1000 ./pixagram-haf` gives it to `hived`, and PostgreSQL then refuses
+  to start. `HIVED_UID` cannot stand in for this ownership in the 1.31.1 images: the entrypoint
+  changes the uid of `hived` but keeps running as 1000.
