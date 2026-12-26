@@ -32,6 +32,24 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h / | tail -n 1
 
+      # The setup's seed is api.pixagram.com:2001. On 2026-12-26 that name points at Cloudflare's
+      # proxy, which carries HTTP only, and a first run of this check got no block in 37 minutes.
+      # So this run looks at which public nodes answer on the P2P port and gives the consensus node
+      # those as seeds too (HIVED_EXTRA_ARGS, which the compose file passes to hived).
+      - name: Which public nodes answer on the P2P port
+        run: |
+          set -uo pipefail
+          args=""
+          for h in api.pixagram.com pixarex.net merlion.surf blockforge.lol boitata.quest pixa-dubai.xyz; do
+            addrs=$(getent ahostsv4 "$h" | awk '{print $1}' | sort -u | tr '\n' ' ')
+            if timeout 6 bash -c "exec 3<>/dev/tcp/$h/2001" 2>/dev/null; then state="answers"; else state="no answer"; fi
+            echo "$h (${addrs% }): port 2001 $state" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$state" = answers ] && [ "$h" != api.pixagram.com ]; then args="$args --p2p-seed-node=$h:2001"; fi
+          done
+          test -n "$args" || { echo "No other public node answers on port 2001: nothing to sync from."; exit 1; }
+          echo "HIVED_EXTRA_ARGS=${args# }" >> "$GITHUB_ENV"
+          echo "Seeds added for this run:$args" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Start the stack of main
         run: |
           cp .github/scripts/stack-check.sh "$RUNNER_TEMP/stack-check.sh"
@@ -39,7 +57,7 @@ jobs:
           bash "$RUNNER_TEMP/stack-check.sh" start
 
       - name: Wait until both nodes follow the head of the chain
-        run: bash "$RUNNER_TEMP/stack-check.sh" wait-nodes
+        run: timeout 2700 bash "$RUNNER_TEMP/stack-check.sh" wait-nodes
 
       - name: Wait until the social indexer has caught up
         run: bash "$RUNNER_TEMP/stack-check.sh" wait-social
