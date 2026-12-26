@@ -1,0 +1,100 @@
+# Temporary, for one run: tries the README's section "haf is now paf" on a stack that runs.
+# It starts the stack of main, lets it sync and index, then applies this branch with the section's
+# two commands (down --remove-orphans, up) and checks that the database and the index are the same
+# ones, further along, and that the stack answers. The branch that carries this file is deleted
+# after the run; nothing of it is part of the pull request.
+name: Restart check (temporary)
+
+on:
+  push:
+    branches:
+      - claude/paf-restart-check
+
+permissions:
+  contents: read
+
+env:
+  PUBLIC_NODE: https://api.pixagram.com
+
+jobs:
+  restart:
+    name: The renamed stack takes over a running one, data kept
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out the branch, with main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Make room on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -n 1
+
+      - name: Start the stack of main
+        run: |
+          cp .github/scripts/stack-check.sh "$RUNNER_TEMP/stack-check.sh"
+          git checkout -q origin/main
+          bash "$RUNNER_TEMP/stack-check.sh" start
+
+      - name: Wait until both nodes follow the head of the chain
+        run: bash "$RUNNER_TEMP/stack-check.sh" wait-nodes
+
+      - name: Wait until the social indexer has caught up
+        run: bash "$RUNNER_TEMP/stack-check.sh" wait-social
+
+      - name: Ask it what a client asks
+        run: bash "$RUNNER_TEMP/stack-check.sh" ask
+
+      - name: Switch to the renamed stack as the README says
+        run: |
+          set -euo pipefail
+          q() { docker exec "$1" psql -U haf_admin -d haf_block_log -At -c "$2"; }
+          docker ps --format '{{.Names}}' | sort
+          cluster_before=$(q haf_container 'select system_identifier from pg_control_system()')
+          blocks_before=$(q haf_container 'select count(*) from hafd.blocks')
+          indexed_before=$(q haf_container 'select last_completed_block_num from hivemind_app.hive_state')
+          echo "before: cluster $cluster_before, $blocks_before blocks in the database, indexed up to $indexed_before"
+
+          git checkout -q "$GITHUB_SHA"                    # the operator's `git pull`
+          t0=$(date +%s)
+          docker compose down --remove-orphans
+          echo "down took $(( $(date +%s) - t0 )) seconds"
+          docker compose up -d
+          echo "up returned $(( $(date +%s) - t0 )) seconds after the stack was stopped"
+          docker compose ps -a
+
+          if docker inspect haf_container > /dev/null 2>&1; then echo "haf_container is still there"; exit 1; fi
+          test "$(docker inspect -f '{{.State.Status}}' paf_container)" = running
+
+          for _ in $(seq 1 60); do
+            if q paf_container 'select 1' > /dev/null 2>&1; then break; fi
+            sleep 5
+          done
+          cluster_after=$(q paf_container 'select system_identifier from pg_control_system()')
+          blocks_after=$(q paf_container 'select count(*) from hafd.blocks')
+          indexed_after=$(q paf_container 'select last_completed_block_num from hivemind_app.hive_state')
+          echo "after:  cluster $cluster_after, $blocks_after blocks in the database, indexed up to $indexed_after"
+          test "$cluster_after" = "$cluster_before"
+          test "$blocks_after" -ge "$blocks_before"
+          test "$indexed_after" -ge "$indexed_before"
+          echo "T0=$t0" >> "$GITHUB_ENV"
+          echo "Same database after the switch (cluster $cluster_after): $blocks_before blocks before, $blocks_after after; indexed up to $indexed_before before, $indexed_after after. haf_container is gone, paf_container runs." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait until both nodes follow the head of the chain again
+        run: |
+          bash "$RUNNER_TEMP/stack-check.sh" wait-nodes
+          echo "Both nodes follow the head $(( $(date +%s) - T0 )) seconds after the stack was stopped." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait until the social indexer has caught up again
+        run: |
+          bash "$RUNNER_TEMP/stack-check.sh" wait-social
+          echo "The social API serves posts $(( $(date +%s) - T0 )) seconds after the stack was stopped." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Ask it what a client asks
+        run: bash "$RUNNER_TEMP/stack-check.sh" ask
+
+      - name: What the services logged
+        if: always()
+        run: bash "$RUNNER_TEMP/stack-check.sh" logs
