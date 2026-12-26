@@ -171,6 +171,11 @@ First sync pulls the chain over P2P and indexes it into HAF and Pixamind. The
 `pixamind_setup` container is a one-shot: it must exit 0 before `pixamind_sync`
 and `pixamind` will start.
 
+The consensus node finds the network through the `p2p-seed-node` lines of
+`pixagram/config.ini`: the public API nodes, each on port 2001. One that answers is
+enough, and the node learns the other peers from it. A node that stays at block 0 and
+logs `No P2P data (block/transaction) received in last 30 seconds` reaches none of them.
+
 ## Ports
 
 | Port | Exposure | Purpose |
