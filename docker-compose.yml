@@ -25,14 +25,14 @@ services:
     depends_on:
       init_permissions:
         condition: service_completed_successfully
-      haf:
+      paf:
         condition: service_healthy
     command:
       - setup
       - --with-apps
     environment:
-      - POSTGRES_URL=postgresql://hivemind@haf:5432/haf_block_log
-      - POSTGRES_ADMIN_URL=postgresql://haf_admin@haf:5432/haf_block_log
+      - POSTGRES_URL=postgresql://hivemind@paf:5432/haf_block_log
+      - POSTGRES_ADMIN_URL=postgresql://haf_admin@paf:5432/haf_block_log
     restart: "no"
     networks:
       - backend
@@ -74,17 +74,20 @@ services:
         soft: 1048576
         hard: 1048576
 
-    # Without this hived does not come back after a host reboot: HAF, jussi and
+    # Without this hived does not come back after a host reboot: PAF, jussi and
     # caddy restart, the box looks healthy, and the node quietly serves nothing.
     restart: unless-stopped
 
     networks:
       - backend
 
-  # HAF. Its data directory keeps the name ./pixagram-haf.
-  haf:
+  # PAF, Pixagram's HAF: the node that writes the chain into PostgreSQL. Its image of
+  # 1.31.1 was published before the renaming, as pixarex/haf; the ones after it are
+  # pixarex/paf. Its data directory keeps the name ./pixagram-haf, and inside
+  # PostgreSQL the database and the roles keep HAF's names (haf_block_log, haf_admin).
+  paf:
     image: pixarex/haf:1.31.1
-    container_name: haf_container
+    container_name: paf_container
 
     depends_on:
       init_permissions:
@@ -133,14 +136,14 @@ services:
     depends_on:
       pixamind_setup:
         condition: service_completed_successfully
-      haf:
+      paf:
         condition: service_started
     command:
       - sync
       - --community-start-block=1
     environment:
-      - POSTGRES_URL=postgresql://hivemind@haf:5432/haf_block_log
-      - POSTGRES_ADMIN_URL=postgresql://haf_admin@haf:5432/haf_block_log
+      - POSTGRES_URL=postgresql://hivemind@paf:5432/haf_block_log
+      - POSTGRES_ADMIN_URL=postgresql://haf_admin@paf:5432/haf_block_log
       - COMMUNITY_START_BLOCK=1
     restart: unless-stopped
     networks:
@@ -152,7 +155,7 @@ services:
     depends_on:
       pixamind_setup:
         condition: service_completed_successfully
-      haf:
+      paf:
         condition: service_started
     entrypoint: ["/bin/bash", "-c"]
     command:
@@ -162,8 +165,8 @@ services:
     ports:
       - "7778:8080"  # HTTP
     environment:
-      - POSTGRES_URL=postgresql://hivemind@haf:5432/haf_block_log
-      - POSTGRES_ADMIN_URL=postgresql://haf_admin@haf:5432/haf_block_log
+      - POSTGRES_URL=postgresql://hivemind@paf:5432/haf_block_log
+      - POSTGRES_ADMIN_URL=postgresql://haf_admin@paf:5432/haf_block_log
       - PGRST_DB_ROOT_SPEC=home
     restart: unless-stopped
     networks:
