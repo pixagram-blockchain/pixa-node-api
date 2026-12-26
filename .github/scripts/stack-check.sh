@@ -3,7 +3,7 @@
 #
 #   stack-check.sh describe      print each role's service, container and image, read from the compose file
 #   stack-check.sh start         pull the images and start the stack, with PostgreSQL's small-machine settings
-#   stack-check.sh wait-nodes    wait until the consensus node and the HAF node follow the head of the chain
+#   stack-check.sh wait-nodes    wait until the consensus node and the PAF node follow the head of the chain
 #   stack-check.sh wait-social   wait until the social indexer has caught up and serves posts through Jussi
 #   stack-check.sh ask           ask, through Caddy and Jussi, what a client asks, and compare with the public node
 #   stack-check.sh upgrade       apply the compose file of the current checkout to a running older stack,
@@ -11,7 +11,7 @@
 #   stack-check.sh logs          print the end of each service's log
 #
 # The services are found by what they do, not by their names: the consensus node opens the P2P port
-# 2001, the HAF node 2002, the social API serves on 8080, and the indexer's two other services run its
+# 2001, the PAF node 2002, the social API serves on 8080, and the indexer's two other services run its
 # `setup` and `sync` commands. Their names, containers, images and ports are read from the compose
 # file of the current directory.
 set -euo pipefail
@@ -32,25 +32,25 @@ describe() {
   field()        { jq -r --arg s "$1" --arg f "$2" '.services[$s][$f]' <<<"$JSON"; }
   published()    { jq -r --arg s "$1" --argjson p "$2" '.services[$s].ports[] | select(.target == $p) | .published' <<<"$JSON" | head -n 1; }
 
-  NODE=$(with_port 2001); HAF=$(with_port 2002); SOCIAL=$(with_port 8080)
+  NODE=$(with_port 2001); PAF=$(with_port 2002); SOCIAL=$(with_port 8080)
   SETUP=$(with_command setup); SYNC=$(with_command sync)
-  for role in NODE HAF SOCIAL SETUP SYNC; do
+  for role in NODE PAF SOCIAL SETUP SYNC; do
     [ -n "${!role}" ] || { echo "The compose file has no service for the role $role."; exit 1; }
   done
-  NODE_C=$(field "$NODE" container_name); HAF_C=$(field "$HAF" container_name); SOCIAL_C=$(field "$SOCIAL" container_name)
+  NODE_C=$(field "$NODE" container_name); PAF_C=$(field "$PAF" container_name); SOCIAL_C=$(field "$SOCIAL" container_name)
   SETUP_C=$(field "$SETUP" container_name); SYNC_C=$(field "$SYNC" container_name)
-  NODE_IMAGE=$(field "$NODE" image); HAF_IMAGE=$(field "$HAF" image); SOCIAL_IMAGE=$(field "$SYNC" image)
+  NODE_IMAGE=$(field "$NODE" image); PAF_IMAGE=$(field "$PAF" image); SOCIAL_IMAGE=$(field "$SYNC" image)
   NODE_URL=http://localhost:$(published "$NODE" 7777)
-  HAF_URL=http://localhost:$(published "$HAF" 7778)
+  PAF_URL=http://localhost:$(published "$PAF" 7778)
   SOCIAL_URL=http://localhost:$(published "$SOCIAL" 8080)
-  HAF_DIR=$(jq -r --arg s "$HAF" '.services[$s].volumes[] | select(.target == "/home/hived/datadir") | .source' <<<"$JSON")
+  PAF_DIR=$(jq -r --arg s "$PAF" '.services[$s].volumes[] | select(.target == "/home/hived/datadir") | .source' <<<"$JSON")
   DATABASE_URL=$(jq -r --arg s "$SYNC" '.services[$s].environment.POSTGRES_URL' <<<"$JSON")
 }
 
 cmd_describe() {
   describe
   echo "consensus node: service $NODE, container $NODE_C, image $NODE_IMAGE"
-  echo "HAF node:       service $HAF, container $HAF_C, image $HAF_IMAGE"
+  echo "PAF node:       service $PAF, container $PAF_C, image $PAF_IMAGE"
   echo "social indexer: services $SETUP, $SYNC, $SOCIAL, containers $SETUP_C, $SYNC_C, $SOCIAL_C, image $SOCIAL_IMAGE"
 }
 
@@ -58,7 +58,7 @@ cmd_start() {
   cmd_describe
   # the README's settings for a machine with less than 24 GB
   printf 'shared_buffers = 2GB\neffective_cache_size = 4GB\nmaintenance_work_mem = 512MB\n' \
-    | sudo tee "$HAF_DIR/haf_postgresql_conf.d/local.conf" > /dev/null
+    | sudo tee "$PAF_DIR/haf_postgresql_conf.d/local.conf" > /dev/null
   docker compose pull
   docker compose up -d
   docker compose ps -a
@@ -66,19 +66,19 @@ cmd_start() {
 
 cmd_wait_nodes() {
   describe
-  local started node haf chain c n
+  local started node paf chain c n
   started=$(date +%s)
   for _ in $(seq 1 480); do                        # two hours at most
-    for c in "$NODE_C" "$HAF_C"; do
+    for c in "$NODE_C" "$PAF_C"; do
       n=$(docker inspect -f '{{.RestartCount}}' "$c")
       if [ "$n" != 0 ]; then echo "$c stopped and was restarted $n time(s)."; exit 1; fi
     done
     node=$(head_of "$NODE_URL"); node=${node:-0}
-    haf=$(head_of "$HAF_URL"); haf=${haf:-0}
+    paf=$(head_of "$PAF_URL"); paf=${paf:-0}
     chain=$(head_of "$PUBLIC_NODE"); chain=${chain:-0}
-    echo "$(date -u +%T)  node $node  HAF node $haf  chain $chain"
-    if [ "$chain" -gt 0 ] && [ "$node" -ge $((chain - 3)) ] && [ "$haf" -ge $((chain - 3)) ]; then
-      say "Both nodes caught up in $(( ($(date +%s) - started) / 60 )) minutes ($NODE_IMAGE, $HAF_IMAGE)."
+    echo "$(date -u +%T)  node $node  PAF node $paf  chain $chain"
+    if [ "$chain" -gt 0 ] && [ "$node" -ge $((chain - 3)) ] && [ "$paf" -ge $((chain - 3)) ]; then
+      say "Both nodes caught up in $(( ($(date +%s) - started) / 60 )) minutes ($NODE_IMAGE, $PAF_IMAGE)."
       return 0
     fi
     sleep 15
@@ -201,23 +201,23 @@ cmd_ask() {
     echo "This setup runs Hivemind: Pixamind's methods are not asked."
   fi
 
-  for c in "$NODE_C" "$HAF_C" "$SYNC_C" "$SOCIAL_C"; do
+  for c in "$NODE_C" "$PAF_C" "$SYNC_C" "$SOCIAL_C"; do
     test "$(docker inspect -f '{{.RestartCount}}' "$c")" = 0
   done
-  ok "no service restarted ($NODE_C, $HAF_C, $SYNC_C, $SOCIAL_C)"
+  ok "no service restarted ($NODE_C, $PAF_C, $SYNC_C, $SOCIAL_C)"
 }
 
 # The upgrade of the README: the compose file of the current checkout replaces the one the running
 # containers were started from. The images are pulled while the old stack still serves, so that a
 # pull that fails leaves it serving. `down --remove-orphans` also stops services that were renamed.
-# The consensus node replays its block log; HAF's database and the social index are dropped and
+# The consensus node replays its block log; PAF's database and the social index are dropped and
 # synced again.
 cmd_upgrade() {
   cmd_describe
   docker compose pull
   docker compose down --remove-orphans
   HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run -T --rm --no-deps "$NODE" 2>&1 | tail -n 25
-  sudo rm -rf "$HAF_DIR/haf_db_store" "$HAF_DIR/blockchain" "$HAF_DIR/logs" "$HAF_DIR/p2p"
+  sudo rm -rf "$PAF_DIR/haf_db_store" "$PAF_DIR/blockchain" "$PAF_DIR/logs" "$PAF_DIR/p2p"
   docker compose up -d
   docker compose ps -a
 }

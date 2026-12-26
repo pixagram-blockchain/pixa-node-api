@@ -2,7 +2,7 @@
 #
 # The job "stack" starts from nothing:
 #   - the images the compose file pins are pulled and started with the repository's files;
-#   - the consensus node and the HAF node sync the whole chain from the seed node, and the social
+#   - the consensus node and the PAF node sync the whole chain from the seed node, and the social
 #     indexer indexes it;
 #   - then, through Caddy and Jussi as a client would ask: the node reports the version the compose
 #     file pins and holds the same block as the public node, the social API serves a settled post
@@ -10,7 +10,7 @@
 #
 # The job "upgrade" does what an operator does at a release. It starts the setup of the branch a pull
 # request targets and lets it sync and index, then applies the pull request the way the README's
-# upgrade sections do (pull, down, replay of the consensus node, HAF and the social index dropped and
+# upgrade sections do (pull, down, replay of the consensus node, PAF and the social index dropped and
 # synced again, up) and asks the same questions. It shows that the release's images take over the
 # data of the ones before them, and that renamed services are taken over.
 #

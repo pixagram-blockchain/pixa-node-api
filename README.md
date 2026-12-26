@@ -1,7 +1,8 @@
 # Pixagram API node
 
-Full public API node for the Pixagram blockchain: consensus node, HAF indexer,
-Pixamind social layer, JSON-RPC routing and TLS.
+Full public API node for the Pixagram blockchain: consensus node, PAF (Pixagram's
+HAF, the node that writes the chain into PostgreSQL), Pixamind social layer,
+JSON-RPC routing and TLS.
 
 This node **does not produce blocks**. If that is what you want, use
 [pixagram-blockchain/pixa-node-witness](https://github.com/pixagram-blockchain/pixa-node-witness) —
@@ -31,21 +32,28 @@ the image:
 | Service | Image | Repository | Purpose |
 |---|---|---|---|
 | `pixacore` | `pixarex/pixacore:1.31.1` | [pixacore](https://github.com/pixagram-blockchain/pixacore) | Consensus node (hived) |
-| `haf` | `pixarex/haf:1.31.1` | [haf](https://github.com/pixagram-blockchain/haf) | HAF node — hived plus PostgreSQL |
+| `paf` | `pixarex/haf:1.31.1` | [paf](https://github.com/pixagram-blockchain/paf) | PAF node — hived plus PostgreSQL |
 | `pixamind_setup` | `pixarex/pixamind:1.0.0` | [pixamind](https://github.com/pixagram-blockchain/pixamind) | One-shot schema and role creation |
 | `pixamind_sync` | `pixarex/pixamind:1.0.0` | pixamind | Block processor |
 | `pixamind` | `pixarex/pixamind:1.0.0` | pixamind | PostgREST social API |
 | `jussi` | `openresty/openresty:alpine` | | Request routing, field translation |
 | `ssl-proxy` | `caddy:alpine` | | TLS termination, automatic certificates |
 
-Up to 1.30.1 the first five were called `pixagram`, `pixagram_haf`, `hivemind_setup`,
-`hivemind_sync` and `hivemind`. Two things keep an older name on purpose:
+One image still carries the name its repository had: `paf` was `haf` when 1.31.1 was published,
+so that image is `pixarex/haf:1.31.1`. The images after it are `pixarex/paf`.
 
-- the data directories `pixagram/` (consensus node) and `pixagram-haf/` (HAF). They hold
+Up to 1.30.1 the first five were called `pixagram`, `pixagram_haf`, `hivemind_setup`,
+`hivemind_sync` and `hivemind`, and the second was `haf` in between. Three things keep an older
+name on purpose:
+
+- the data directories `pixagram/` (consensus node) and `pixagram-haf/` (PAF). They hold
   the block log and the database of a node that is running; a renamed directory would start
   the node from nothing next to the data it left behind;
 - inside PostgreSQL, the role `hivemind` and the schemas `hivemind_app` and
-  `hivemind_endpoints`, which Pixamind keeps so that Hivemind's clients and tools still work.
+  `hivemind_endpoints`, which Pixamind keeps so that Hivemind's clients and tools still work;
+- inside PostgreSQL again, what HAF named: the database `haf_block_log`, the role `haf_admin`
+  and the schemas `hive` and `hafd`. PAF keeps them so that applications written for HAF run
+  unchanged.
 
 ## Required: a synchronised clock
 
@@ -125,7 +133,7 @@ Those RAM figures are PSS, not RSS. `docker stats` sums to about 10 GB because
 it double-counts shared memory — PostgreSQL's shared buffers and hived's mmap
 are counted once per process that maps them.
 
-One thing to know before you shrink the box: HAF ships PostgreSQL tuned for
+One thing to know before you shrink the box: PAF ships PostgreSQL tuned for
 full Hive, with `shared_buffers` at 16 GiB against a database that is currently
 about 1.3 GB. Postgres will not start if it cannot reserve that, so below
 roughly 24 GB of RAM you must retune it. The override directory is bind-mounted
@@ -159,7 +167,7 @@ echo 'SITE_ADDRESS=api.example.com' > .env
 chmod 600 .env
 
 docker compose up -d
-docker compose logs -f haf
+docker compose logs -f paf
 ```
 
 `SITE_ADDRESS` defaults to `:80` — plain HTTP, no certificate requests. That is
@@ -167,7 +175,7 @@ deliberate: a hardcoded hostname in a public template means everyone who runs it
 unedited asks Let's Encrypt for a certificate they cannot pass the challenge
 for, and those failures count against that domain's rate limits.
 
-First sync pulls the chain over P2P and indexes it into HAF and Pixamind. The
+First sync pulls the chain over P2P and indexes it into PAF and Pixamind. The
 `pixamind_setup` container is a one-shot: it must exit 0 before `pixamind_sync`
 and `pixamind` will start.
 
@@ -177,10 +185,10 @@ and `pixamind` will start.
 |---|---|---|
 | `80`, `443` | public | TLS termination and the public API |
 | `2001` | public | hived P2P — needed to sync and to serve peers |
-| `2002` | public | HAF node P2P |
+| `2002` | public | PAF node P2P |
 | `7777` | local | hived HTTP, direct |
 | `7778` | local | Pixamind, direct |
-| `7779` | local | HAF node HTTP, direct |
+| `7779` | local | PAF node HTTP, direct |
 
 ## Verify
 
@@ -226,7 +234,7 @@ itself after a host reboot. `init_permissions` and `pixamind_setup` stay at
 
 Upstream ships the consensus node and the social API without any restart policy, which
 docker treats as `no`. That is worth knowing if you compare against other
-deployments: a reboot brings such a box back with HAF, Jussi and Caddy healthy
+deployments: a reboot brings such a box back with PAF, Jussi and Caddy healthy
 and hived not running, which looks fine and serves nothing.
 
 Jussi is nginx, which resolves its upstreams when it parses its config and hard
@@ -252,6 +260,29 @@ Both steps are needed when enabling a plugin that adds a chainbase index:
 keeping the state file gives you "Inconsistency occurs. A new index is created",
 and skipping the replay gives you "Headblock and statefile are inconsistent".
 
+### `haf` is now `paf`
+
+HAF is named PAF on Pixagram, and its repository is [paf](https://github.com/pixagram-blockchain/paf).
+In this setup the service `haf` is now `paf`, and its container `haf_container` is
+`paf_container`. Nothing else moves: the image is the same (`pixarex/haf:1.31.1`), and so are the
+data directory `pixagram-haf/`, the database and the ports. There is nothing to replay or to
+resync; the API is down while the stack stops and starts again.
+
+```bash
+git pull                                 # the compose file with the service under its new name
+
+# stop the whole stack. --remove-orphans is what stops haf_container: the new file no longer
+# names it, and while it runs the new container cannot open its ports
+docker compose down --remove-orphans
+
+docker compose up -d
+```
+
+`docker compose ps -a` then lists `paf_container` and no `haf_container`. Scripts, cron jobs and
+monitoring that call `docker compose ... haf` or `docker logs haf_container` have to say `paf` and
+`paf_container`. Inside the stack the database's address changed with the service
+(`postgresql://hivemind@paf:5432/haf_block_log`); the compose file has it.
+
 ### To 1.31.1 (hardfork 31)
 
 Hardfork 31 is set for **2026-12-21 12:00:00 UTC** and applies once 17 of the 21 scheduled
@@ -271,7 +302,8 @@ and `hivemind_setup`, `hivemind_sync` and `hivemind` are `pixamind_setup`, `pixa
 `pixamind`. Their containers follow (`pixacore_container`, `haf_container`, `pixamind_setup`,
 `pixamind_sync_container`, `pixamind_container`). Scripts, cron jobs and monitoring that call
 `docker compose ... pixagram` or `docker logs pixagram_container` have to be changed with this
-upgrade. The data directories `pixagram/` and `pixagram-haf/` are not renamed.
+upgrade. The data directories `pixagram/` and `pixagram-haf/` are not renamed. (`haf` and
+`haf_container` have since become `paf` and `paf_container`, see above.)
 
 Four things change on an API node:
 
@@ -449,7 +481,7 @@ already-synced HAF, its massive-to-live hand-over has tripped on
   sudo find ./pixagram-haf -mindepth 1 -maxdepth 1 ! -name haf_db_store -exec chown -R 1000:1000 {} +
   ```
 
-  `haf_db_store` is PostgreSQL's cluster and belongs to the `postgres` user inside the HAF
+  `haf_db_store` is PostgreSQL's cluster and belongs to the `postgres` user inside the PAF
   image. A `chown -R 1000:1000 ./pixagram-haf` gives it to `hived`, and PostgreSQL then refuses
   to start. `HIVED_UID` cannot stand in for this ownership in the 1.31.1 images: the entrypoint
   changes the uid of `hived` but keeps running as 1000.
