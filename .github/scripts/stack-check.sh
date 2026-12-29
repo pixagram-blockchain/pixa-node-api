@@ -149,6 +149,12 @@ cmd_ask() {
   test "$(jq -r .result.node_type version.json)" = mainnet
   ok "the node answers through Caddy and Jussi: version $want, mainnet"
 
+  # the PAF node runs the version its own image pins. An older one keeps up until the next hardfork
+  # and stops there, so nothing else would show it
+  want=${PAF_IMAGE##*:}
+  test "$(rpc "$PAF_URL" database_api.get_version '{}' | jq -r .result.blockchain_version)" = "$want"
+  ok "the PAF node answers: version $want"
+
   # the same block as the public node at the same height
   same=no
   for _ in $(seq 1 10); do

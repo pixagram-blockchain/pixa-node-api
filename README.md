@@ -31,16 +31,15 @@ the image:
 
 | Service | Image | Repository | Purpose |
 |---|---|---|---|
-| `pixacore` | `pixarex/pixacore:1.31.1` | [pixacore](https://github.com/pixagram-blockchain/pixacore) | Consensus node (hived) |
-| `paf` | `pixarex/haf:1.31.1` | [paf](https://github.com/pixagram-blockchain/paf) | PAF node — hived plus PostgreSQL |
-| `pixamind_setup` | `pixarex/pixamind:1.0.0` | [pixamind](https://github.com/pixagram-blockchain/pixamind) | One-shot schema and role creation |
-| `pixamind_sync` | `pixarex/pixamind:1.0.0` | pixamind | Block processor |
-| `pixamind` | `pixarex/pixamind:1.0.0` | pixamind | PostgREST social API |
+| `pixacore` | `pixarex/pixacore:1.32.1` | [pixacore](https://github.com/pixagram-blockchain/pixacore) | Consensus node (hived) |
+| `paf` | `pixarex/paf:1.32.1` | [paf](https://github.com/pixagram-blockchain/paf) | PAF node — hived plus PostgreSQL |
+| `pixamind_setup` | `pixarex/pixamind:1.1.0` | [pixamind](https://github.com/pixagram-blockchain/pixamind) | One-shot schema and role creation |
+| `pixamind_sync` | `pixarex/pixamind:1.1.0` | pixamind | Block processor |
+| `pixamind` | `pixarex/pixamind:1.1.0` | pixamind | PostgREST social API |
 | `jussi` | `openresty/openresty:alpine` | | Request routing, field translation |
 | `ssl-proxy` | `caddy:alpine` | | TLS termination, automatic certificates |
 
-One image still carries the name its repository had: `paf` was `haf` when 1.31.1 was published,
-so that image is `pixarex/haf:1.31.1`. The images after it are `pixarex/paf`.
+The image of `paf` was `pixarex/haf` for 1.31.1, the name its repository had then.
 
 Up to 1.30.1 the first five were called `pixagram`, `pixagram_haf`, `hivemind_setup`,
 `hivemind_sync` and `hivemind`, and the second was `haf` in between. Three things keep an older
@@ -194,6 +193,12 @@ logs `No P2P data (block/transaction) received in last 30 seconds` reaches none 
 | `7777` | local | hived HTTP, direct |
 | `7778` | local | Pixamind, direct |
 | `7779` | local | PAF node HTTP, direct |
+| `8092` | local | PAF node websocket, direct |
+
+The four local ports are meant for the server itself, but the compose file publishes them on every
+interface, and Docker passes the server's own firewall. Block them in your provider's firewall, or bind
+them to `127.0.0.1` as the wiki shows under
+[Close the local ports](https://github.com/pixagram-blockchain/information/blob/main/10-node-operators/run-an-api-node.md#close-the-local-ports).
 
 ## Verify
 
@@ -269,23 +274,14 @@ and skipping the replay gives you "Headblock and statefile are inconsistent".
 
 HAF is named PAF on Pixagram, and its repository is [paf](https://github.com/pixagram-blockchain/paf).
 In this setup the service `haf` is now `paf`, and its container `haf_container` is
-`paf_container`. Nothing else moves: the image is the same (`pixarex/haf:1.31.1`), and so are the
-data directory `pixagram-haf/`, the database and the ports. Nothing is replayed or synced again:
-the new containers take over the block log, the database and the social index as they are. When
-these commands were run on a synced stack on 2026-12-26, both nodes followed the head of the chain
-again a minute after the stop, and the social API served posts after 106 seconds.
+`paf_container`. Nothing else moved with it: the image stayed `pixarex/haf:1.31.1`, and so did the
+data directory `pixagram-haf/`, the database and the ports.
 
-```bash
-git pull                                 # the compose file with the service under its new name
-
-# if you keep a docker-compose.override.yml with a section `haf:`, head it `paf:` now (see below)
-
-# stop the whole stack. --remove-orphans is what stops haf_container: the new file no longer
-# names it, and while it runs the new container cannot open its ports
-docker compose down --remove-orphans
-
-docker compose up -d
-```
+A node that still runs a container called `haf_container` makes this step together with the next
+one, [To 1.32.1](#to-1321-hardfork-32): a `git pull` brings both at once. Its
+`docker compose down --remove-orphans` is what stops `haf_container`: the new file no longer names
+it, and while it runs the new container cannot open its ports. Don't pull and then only start the
+stack again. The new images refuse the state files of 1.31.1.
 
 A `docker-compose.override.yml` with a section headed `haf:` (to bind the local ports to
 `127.0.0.1`, for instance) has to say `paf:` once the pull is done. Until it does, Compose
@@ -298,12 +294,95 @@ monitoring that call `docker compose ... haf` or `docker logs haf_container` hav
 `paf_container`. Inside the stack the database's address changed with the service
 (`postgresql://hivemind@paf:5432/haf_block_log`); the compose file has it.
 
+### To 1.32.1 (hardfork 32)
+
+Hardfork 32 is set for **2026-12-31 12:00:00 UTC**. It limits conversions between PIXA and PXS by the
+PXP an account holds, stops new PXS earlier when the debt ratio rises, and gives the witnesses two
+lists that restrict an account while 17 of them name it. It starts at that time if 17 of the 21
+scheduled witnesses run 1.32.1, and otherwise as soon as the seventeenth does. The rules are in
+[Hardfork 32](https://github.com/pixagram-blockchain/information/blob/main/07-governance/hardfork-32.md).
+
+Every hived on the network, API nodes included, has to run 1.32.1 before it starts. Until then both
+versions run side by side. A node left on 1.31.1 does not know the hardfork and stops following the
+chain at it: what it answers after that is old, and the steps below bring it back. You can go back to
+1.31.1 until the hardfork, also with a replay and a new sync, and not after it. To go back, put
+`pixarex/pixacore:1.31.1`, `pixarex/haf:1.31.1` and `pixarex/pixamind:1.0.0` into `docker-compose.yml`
+and run steps 1 to 5 below.
+
+Three things change on an API node:
+
+- the consensus node and the PAF node move to 1.32.1, and PAF's image is now `pixarex/paf`;
+- Pixamind moves to 1.1.0;
+- the node answers new methods, which Jussi already sends to it: `database_api.find_account_restrictions`,
+  `database_api.list_account_restrictions`, `database_api.list_witness_blacklist` and
+  `database_api.get_blacklist_witnesses`. An account also gets the fields `conversion_power_limit`,
+  `conversion_power_used`, `conversion_power_returns`, `transfer_restricted` and `vote_restricted` in
+  `database_api.find_accounts`. They are there before the hardfork too, but nothing is limited or
+  restricted until it starts.
+
+PAF and Pixamind resync together, as for the hardforks before. **The social API (`bridge.*`, feeds,
+profiles, `pixamind_*`) answers nothing useful until Pixamind has caught up**, about a quarter of an
+hour on four cores. If the node serves an application, point the application to another node until
+then, for example `https://api.pixagram.com`.
+
+```bash
+git pull                                            # the 1.32.1 images
+grep image: docker-compose.yml                      # must show pixacore:1.32.1 and paf:1.32.1. If it does not, stop here
+# a section `haf:` in your docker-compose.override.yml has to say `paf:` now (see below)
+
+# 1. the new images. If this fails, stop here: nothing has changed
+docker compose pull
+
+# 2. stop the whole stack
+docker compose down --remove-orphans
+
+# 3. consensus node: rebuild the state file from block_log (about a minute)
+HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixacore
+
+# 4. PAF + Pixamind: drop derived state, they resync together
+sudo rm -rf pixagram-haf/haf_db_store pixagram-haf/blockchain pixagram-haf/logs pixagram-haf/p2p
+
+# 5. start everything
+docker compose up -d
+```
+
+If `git pull` refuses, or if the images are not the new ones after it (for example because you went back
+to 1.31.1 before), look at `git diff docker-compose.yml`. Move settings of yours, for example ports
+bound to 127.0.0.1, to `docker-compose.override.yml` (ports under `ports: !override`). Then run
+`git checkout docker-compose.yml` and `git pull` again. If git names `pixagram/config.ini`, keep a copy,
+run `git checkout pixagram/config.ini`, pull, and put your change back in.
+
+A node that already runs 1.32.1, because you set the images by hand, needs neither the replay nor the
+`rm -rf`: after the pull, head a section `haf:` of your override file `paf:`, then run
+`docker compose down --remove-orphans` and `docker compose up -d`.
+
+An image with the number 1.32.0 was never released. If you have one, replace it with 1.32.1.
+
+Step 4 deletes only what is rebuilt from the chain. `pixagram-haf/haf_postgresql_conf.d` with your
+PostgreSQL settings stays, and so does the block log in `pixagram/`.
+
+A `docker-compose.override.yml` with a section headed `haf:` has to say `paf:` right after `git pull`,
+before step 1, see [`haf` is now `paf`](#haf-is-now-paf).
+
+Check, once `pixamind_sync` logs live blocks:
+
+```bash
+# the version: 1.32.1
+curl -s -X POST https://your-host -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"database_api.get_version","params":{},"id":1}'
+
+# the witnesses whose lists count (none before the hardfork), and how many of them it takes (17).
+# 1.31.1 does not know this method
+curl -s -X POST https://your-host -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"database_api.get_blacklist_witnesses","params":{},"id":1}'
+```
+
 ### To 1.31.1 (hardfork 31)
 
-Hardfork 31 is set for **2026-12-21 12:00:00 UTC** and applies once 17 of the 21 scheduled
-witnesses run 1.31. It brings the native NFTs, the new voting bar and the new author reward
-curve. Every hived on the network - API nodes included - has to run 1.31.1 before it applies:
-a node left on 1.30.1 does not know the hardfork and stops following the chain.
+Hardfork 31 activated on **2026-12-21 12:00:00 UTC** at block 3107583. It brought the native NFTs,
+the new voting bar and the new author reward curve. Every hived on the network - API nodes
+included - had to run 1.31.1 before then: a node left on 1.30.1 does not know the hardfork and
+stopped following the chain. A node that missed it goes straight to 1.32.1 with the commands above.
 
 1.31.1 is 1.31.0 with a build fix; 1.31.0 has no Docker image.
 
@@ -497,6 +576,8 @@ already-synced HAF, its massive-to-live hand-over has tripped on
   ```
 
   `haf_db_store` is PostgreSQL's cluster and belongs to the `postgres` user inside the PAF
-  image. A `chown -R 1000:1000 ./pixagram-haf` gives it to `hived`, and PostgreSQL then refuses
-  to start. `HIVED_UID` cannot stand in for this ownership in the 1.31.1 images: the entrypoint
-  changes the uid of `hived` but keeps running as 1000.
+  image. A `chown -R 1000:1000 ./pixagram-haf` gives it to `hived`, and PostgreSQL can then no
+  longer open its files. If it has happened, `docker compose restart paf` gives it back.
+  `HIVED_UID` cannot stand in for this ownership in the 1.31.1 images: the entrypoint changes the
+  uid of `hived` but keeps running as 1000. From 1.32.1 the node runs under the uid that `HIVED_UID`
+  names; this setup sets it to 1000, the owner that `init_permissions` gives the files.

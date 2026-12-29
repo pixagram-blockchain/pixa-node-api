@@ -20,7 +20,7 @@ services:
   # replaces Hivemind. Inside the database it keeps Hivemind's names: the role
   # `hivemind` and the schemas `hivemind_app` and `hivemind_endpoints`.
   pixamind_setup:
-    image: pixarex/pixamind:1.0.0
+    image: pixarex/pixamind:1.1.0
     container_name: pixamind_setup
     depends_on:
       init_permissions:
@@ -39,7 +39,7 @@ services:
 
   # The consensus node. Its data directory keeps the name ./pixagram.
   pixacore:
-    image: pixarex/pixacore:1.31.1
+    image: pixarex/pixacore:1.32.1
     container_name: pixacore_container
 
     depends_on:
@@ -81,12 +81,11 @@ services:
     networks:
       - backend
 
-  # PAF, Pixagram's HAF: the node that writes the chain into PostgreSQL. Its image of
-  # 1.31.1 was published before the renaming, as pixarex/haf; the ones after it are
-  # pixarex/paf. Its data directory keeps the name ./pixagram-haf, and inside
+  # PAF, Pixagram's HAF: the node that writes the chain into PostgreSQL. For 1.31.1 its
+  # image was pixarex/haf. Its data directory keeps the name ./pixagram-haf, and inside
   # PostgreSQL the database and the roles keep HAF's names (haf_block_log, haf_admin).
   paf:
-    image: pixarex/haf:1.31.1
+    image: pixarex/paf:1.32.1
     container_name: paf_container
 
     depends_on:
@@ -131,7 +130,7 @@ services:
       - backend
 
   pixamind_sync:
-    image: pixarex/pixamind:1.0.0
+    image: pixarex/pixamind:1.1.0
     container_name: pixamind_sync_container
     depends_on:
       pixamind_setup:
@@ -150,7 +149,7 @@ services:
       - backend
 
   pixamind:
-    image: pixarex/pixamind:1.0.0
+    image: pixarex/pixamind:1.1.0
     container_name: pixamind_container
     depends_on:
       pixamind_setup:
