@@ -1,0 +1,140 @@
+# Tries the API stack of the release 1.32.1 on the live network before its images are public. This
+# branch is for this check only and is never merged.
+#
+# The three images are built on the runner from the main branches, the way their release workflows
+# build them, and stay on the runner: a registry on localhost answers `docker compose pull` in place
+# of Docker Hub. A node of 1.31.1 beside the stack stands in for the public node. The steps are in
+# .github/live/live.py and .github/scripts/stack-check.sh.
+name: Live check of 1.32.1
+
+on:
+  push:
+    branches: [claude/live-check]
+
+concurrency:
+  group: live-check
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIXACORE: ac13debb268a7bef030ea15696b628b973aea9e9
+  PAF: 9507904649f141355c12b728b50e376b768068b8
+  PIXAMIND: 291c06f106cd7791d4ca81f34d2f8c3f9bc20bcc
+  OLD: d1073ecf3763843979d954565b7f62dce2946fee        # the setup before the release
+  NEW: ee32cfb701873599ef52e94a7f0ae8f66e2b0637        # the setup of the release, with the joined upgrade steps
+  WITNESS_OLD: 2b7d84b578ca9bf65964e17c2e2f2ecae035e491
+  PUBLIC_NODE: http://127.0.0.1:9000
+
+jobs:
+  live:
+    name: The API stack of 1.32.1 on the live network
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Make room on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -n 1
+
+      - name: Build the images from the main branches
+        run: |
+          build() {   # repository, commit, tag, further arguments
+            local repo=$1 want=$2 tag=$3 sha; shift 3
+            git clone -q -b main "https://github.com/pixagram-blockchain/$repo" "$RUNNER_TEMP/$repo"
+            cd "$RUNNER_TEMP/$repo"
+            git submodule --quiet update --init --recursive
+            sha=$(git rev-parse HEAD)
+            [ "$sha" = "$want" ] || { echo "main of $repo is $sha, not $want"; exit 1; }
+            docker build --progress=plain --target=instance "$@" \
+              --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --build-arg GIT_COMMIT_SHA="$sha" \
+              --build-arg GIT_CURRENT_BRANCH=main \
+              --build-arg GIT_LAST_COMMIT_DATE="$(git log -1 --format=%cI)" \
+              --tag "built/$repo:$tag" . > "$RUNNER_TEMP/build.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/build.log"; exit 1; }
+            cd "$GITHUB_WORKSPACE"
+            docker builder prune -af | tail -n 1
+            echo "$(date -u +%T) built $repo:$tag from $sha, $(df -h / | tail -n 1)"
+          }
+          build pixamind "$PIXAMIND" 1.1.0 --build-arg API_VERSION=1.1.0
+          build pixacore "$PIXACORE" 1.32.1
+          build paf "$PAF" 1.32.1
+
+      - name: Start the old stack, and a 1.31.1 node beside it
+        run: |
+          git clone -q https://github.com/pixagram-blockchain/pixa-node-witness ~/reference
+          git -C ~/reference checkout -q "$WITNESS_OLD"
+          sed -i 's/^plugin = witness/plugin = block_api witness/' ~/reference/pixagram/config.ini
+          printf 'services:\n  bigmac-feed:\n    profiles: ["off"]\n  init_permissions:\n    container_name: ref_init\n  pixacore:\n    container_name: ref_pixacore\n    ports: !reset []\n' \
+            > ~/reference/docker-compose.override.yml
+          (cd ~/reference && docker compose pull -q && docker compose up -d && docker compose ps)
+          nohup python3 .github/live/live.py standin "$RUNNER_TEMP/recorded.json" > "$RUNNER_TEMP/standin.log" 2>&1 &
+          git clone -q --bare . "$RUNNER_TEMP/origin.git"
+          git -C "$RUNNER_TEMP/origin.git" update-ref refs/heads/main "$OLD"
+          git -C "$RUNNER_TEMP/origin.git" symbolic-ref HEAD refs/heads/main
+          git clone -q "$RUNNER_TEMP/origin.git" ~/operator
+          cp .github/scripts/stack-check.sh "$RUNNER_TEMP/stack-check.sh"
+          cd ~/operator && bash "$RUNNER_TEMP/stack-check.sh" start
+
+      - name: Wait until the 1.31.1 node follows the head of the chain
+        run: python3 .github/live/live.py wait reference
+
+      - name: Wait until the old stack has caught up
+        run: |
+          cd ~/operator
+          bash "$RUNNER_TEMP/stack-check.sh" wait-nodes
+          bash "$RUNNER_TEMP/stack-check.sh" wait-social
+          cd "$GITHUB_WORKSPACE" && python3 .github/live/live.py record "$RUNNER_TEMP/recorded.json"
+          pkill -f 'live.py standin' || true
+          nohup python3 .github/live/live.py standin "$RUNNER_TEMP/recorded.json" > "$RUNNER_TEMP/standin.log" 2>&1 &
+
+      # The operator's `git pull` finds the release from here on.
+      - name: Paste the README's upgrade block while Docker Hub has no 1.32.1
+        run: |
+          git -C "$RUNNER_TEMP/origin.git" update-ref refs/heads/main "$NEW"
+          git clone -q "$RUNNER_TEMP/origin.git" ~/operator.new
+          if docker manifest inspect pixarex/paf:1.32.1 > /dev/null 2>&1; then
+            echo "The images are on Docker Hub by now: this step has nothing to show."
+          else
+            python3 .github/live/live.py missing
+          fi
+
+      - name: Let `docker compose pull` find the built images
+        run: |
+          docker run -d --name registry -p 127.0.0.1:5000:5000 registry:2; sleep 3
+          for i in pixacore:1.32.1 paf:1.32.1 pixamind:1.1.0; do
+            docker tag "built/$i" "localhost:5000/pixarex/$i"; docker push -q "localhost:5000/pixarex/$i"
+          done
+          conf=/etc/docker/daemon.json; [ -f $conf ] || echo '{}' | sudo tee $conf > /dev/null
+          jq '."registry-mirrors" = ["http://localhost:5000"]' $conf > "$RUNNER_TEMP/daemon.json"
+          sudo cp "$RUNNER_TEMP/daemon.json" $conf
+          sudo kill -HUP "$(pidof dockerd)"; sleep 3
+          docker info | grep -A1 'Registry Mirrors'
+
+      - name: Paste the README's upgrade block again
+        run: python3 .github/live/live.py upgrade
+
+      - name: Ask the upgraded stack what a client asks
+        run: |
+          cd ~/operator
+          bash "$RUNNER_TEMP/stack-check.sh" wait-nodes
+          bash "$RUNNER_TEMP/stack-check.sh" wait-social
+          bash "$RUNNER_TEMP/stack-check.sh" ask
+
+      - name: Compare its consensus node with the 1.31.1 node
+        run: python3 .github/live/live.py compare operator
+
+      - name: Compare its social answers with those of the old stack
+        run: python3 .github/live/live.py again "$RUNNER_TEMP/recorded.json"
+
+      - name: What the services logged
+        if: always()
+        run: |
+          free -m; df -h / | tail -n 1; docker stats --no-stream || true
+          cat "$RUNNER_TEMP/standin.log" 2> /dev/null | tail -n 5
+          cd ~/operator && bash "$RUNNER_TEMP/stack-check.sh" logs
