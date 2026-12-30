@@ -326,25 +326,28 @@ hour on four cores. If the node serves an application, point the application to 
 then, for example `https://api.pixagram.com`.
 
 ```bash
-git pull                                            # the 1.32.1 images
-grep image: docker-compose.yml                      # must show pixacore:1.32.1 and paf:1.32.1. If it does not, stop here
+git pull &&                                         # the 1.32.1 images
+grep 'pixarex/paf:1.32.1' docker-compose.yml &&     # shows the new image. If nothing comes, see below
 # a section `haf:` in your docker-compose.override.yml has to say `paf:` now (see below)
 
-# 1. the new images. If this fails, stop here: nothing has changed
-docker compose pull
+# 1. the new images, while the old stack still serves
+docker compose pull &&
 
 # 2. stop the whole stack
-docker compose down --remove-orphans
+docker compose down --remove-orphans &&
 
 # 3. consensus node: rebuild the state file from block_log (about a minute)
-HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixacore
+HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixacore &&
 
 # 4. PAF + Pixamind: drop derived state, they resync together
-sudo rm -rf pixagram-haf/haf_db_store pixagram-haf/blockchain pixagram-haf/logs pixagram-haf/p2p
+sudo rm -rf pixagram-haf/haf_db_store pixagram-haf/blockchain pixagram-haf/logs pixagram-haf/p2p &&
 
 # 5. start everything
 docker compose up -d
 ```
+
+Paste it as one block: with `&&` a line runs only if the one before it worked. So if an image can't be
+downloaded, the old stack keeps serving and nothing has changed. Try again later.
 
 If `git pull` refuses, or if the images are not the new ones after it (for example because you went back
 to 1.31.1 before), look at `git diff docker-compose.yml`. Move settings of yours, for example ports
