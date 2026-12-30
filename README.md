@@ -349,6 +349,9 @@ docker compose up -d
 Paste it as one block: with `&&` a line runs only if the one before it worked. So if an image can't be
 downloaded, the old stack keeps serving and nothing has changed. Try again later.
 
+At the end `docker compose ps` has to show the services as `Up`. Ctrl+C or a lost SSH connection during
+the replay leaves the stack off, or `pixacore` restarting. Then paste the block again.
+
 If `git pull` refuses, or if the images are not the new ones after it (for example because you went back
 to 1.31.1 before), look at `git diff docker-compose.yml`. Move settings of yours, for example ports
 bound to 127.0.0.1, to `docker-compose.override.yml` (ports under `ports: !override`). Then run
