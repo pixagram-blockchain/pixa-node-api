@@ -42,7 +42,17 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h / | tail -n 1
 
+      # With the images on Docker Hub, those are tried, and nothing is built.
+      - name: Are the images public?
+        run: |
+          n=0
+          for i in pixacore:1.32.1 paf:1.32.1 pixamind:1.1.0; do
+            if docker manifest inspect "pixarex/$i" > /dev/null 2>&1; then n=$((n + 1)); else echo "pixarex/$i is not on Docker Hub yet."; fi
+          done
+          if [ $n = 3 ]; then echo "HUB=true" >> "$GITHUB_ENV"; echo "The three images come from Docker Hub."; fi
+
       - name: Build the images from the main branches
+        if: env.HUB != 'true'
         run: |
           build() {   # repository, commit, tag, further arguments
             local repo=$1 want=$2 tag=$3 sha; shift 3
@@ -93,11 +103,14 @@ jobs:
           pkill -f 'live.py standin' || true
           nohup python3 .github/live/live.py standin "$RUNNER_TEMP/recorded.json" > "$RUNNER_TEMP/standin.log" 2>&1 &
 
-      # The operator's `git pull` finds the release from here on.
-      - name: Paste the README's upgrade block while Docker Hub has no 1.32.1
+      - name: The operator's `git pull` finds the release from here on
         run: |
           git -C "$RUNNER_TEMP/origin.git" update-ref refs/heads/main "$NEW"
           git clone -q "$RUNNER_TEMP/origin.git" ~/operator.new
+
+      - name: Paste the README's upgrade block while Docker Hub has no 1.32.1
+        if: env.HUB != 'true'
+        run: |
           if docker manifest inspect pixarex/paf:1.32.1 > /dev/null 2>&1; then
             echo "The images are on Docker Hub by now: this step has nothing to show."
           else
@@ -105,6 +118,7 @@ jobs:
           fi
 
       - name: Let `docker compose pull` find the built images
+        if: env.HUB != 'true'
         run: |
           docker run -d --name registry -p 127.0.0.1:5000:5000 registry:2; sleep 3
           for i in pixacore:1.32.1 paf:1.32.1 pixamind:1.1.0; do
@@ -136,5 +150,6 @@ jobs:
         if: always()
         run: |
           free -m; df -h / | tail -n 1; docker stats --no-stream || true
+          docker images --digests | grep pixarex || true
           cat "$RUNNER_TEMP/standin.log" 2> /dev/null | tail -n 5
           cd ~/operator && bash "$RUNNER_TEMP/stack-check.sh" logs
