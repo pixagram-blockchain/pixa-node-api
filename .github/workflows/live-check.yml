@@ -79,7 +79,7 @@ jobs:
         run: |
           git clone -q https://github.com/pixagram-blockchain/pixa-node-witness ~/reference
           git -C ~/reference checkout -q "$WITNESS_OLD"
-          sed -i 's/^plugin = witness/plugin = block_api witness/' ~/reference/pixagram/config.ini
+          sed -i 's/^plugin = witness/plugin = block_api metadata witness/' ~/reference/pixagram/config.ini
           printf 'services:\n  bigmac-feed:\n    profiles: ["off"]\n  init_permissions:\n    container_name: ref_init\n  pixacore:\n    container_name: ref_pixacore\n    ports: !reset []\n' \
             > ~/reference/docker-compose.override.yml
           (cd ~/reference && docker compose pull -q && docker compose up -d && docker compose ps)
@@ -144,6 +144,7 @@ jobs:
         run: python3 .github/live/live.py compare operator
 
       - name: Compare its social answers with those of the old stack
+        if: ${{ !cancelled() }}
         run: python3 .github/live/live.py again "$RUNNER_TEMP/recorded.json"
 
       - name: What the services logged

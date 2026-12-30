@@ -290,8 +290,15 @@ def step_compare(node):
         cut = lambda o: {k: v for k, v in o.items() if k not in NEW.get(name, ())}
         diff = [(cut(x), cut(y)) for x, y in zip(a, b) if cut(x) != cut(y)]
         print(f'{name} at block {num}: {len(a)} / {len(b)}, different {len(diff)}')
+        fields = {}
+        for x, y in diff:
+            for k in {**x, **y}:
+                if x.get(k) != y.get(k):
+                    fields[k] = fields.get(k, 0) + 1
+        if diff:
+            print('    fields that differ:', fields)
         for x, y in diff[:2]:
-            print('   ', {k: (x.get(k), y.get(k)) for k in set(x) | set(y) if x.get(k) != y.get(k)})
+            print('   ', {k: (str(x.get(k))[:80], str(y.get(k))[:80]) for k in {**x, **y} if x.get(k) != y.get(k)})
         bad += len(diff) + abs(len(a) - len(b))
         text.append(f'{len(a)} {name}')
     for method in SINGLE:
